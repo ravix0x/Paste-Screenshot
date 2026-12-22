@@ -7,6 +7,7 @@
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2ea44f">
   <img alt="Size" src="https://img.shields.io/badge/size-~45%20KB-blue">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow">
+  <a href="https://github.com/ravix0x/Paste-Screenshot/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ravix0x/Paste-Screenshot?color=8A2BE2"></a>
 </p>
 
 <p align="center">
@@ -43,7 +44,7 @@ It sits in the **main Windows 11 right-click menu**, next to *Open in Terminal*,
 
 > **Requires:** Windows 11 and an account that can approve administrator prompts.
 
-**Step 1: Download.** Click the green **Code** button at the top of this page, then **Download ZIP**. Or clone it:
+**Step 1: Download.** Get **`Paste-Screenshot-v1.0.0.zip`** from the [latest release](https://github.com/ravix0x/Paste-Screenshot/releases/latest). Or click the green **Code** button, then **Download ZIP**, or clone it:
 
 ```powershell
 git clone https://github.com/ravix0x/Paste-Screenshot.git
