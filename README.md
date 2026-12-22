@@ -1,1 +1,146 @@
-# Paste-Screenshot
+<p align="center">
+  <img src="docs/images/banner.png" alt="Paste Screenshot — save screenshots straight into any folder from the Windows 11 right-click menu" width="100%">
+</p>
+
+<p align="center">
+  <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11-0078D4?logo=windows11&logoColor=white">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2ea44f">
+  <img alt="Size" src="https://img.shields.io/badge/size-~45%20KB-blue">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow">
+</p>
+
+<p align="center">
+  <b>Win + Shift + S → right-click a folder → <i>Paste screenshot here</i>. That's it.</b>
+</p>
+
+---
+
+## Why this exists
+
+You take a screenshot with **Win + Shift + S**. Windows puts it on the clipboard and stops there.
+
+You open the folder where it belongs, press **Ctrl + V**, and nothing happens. File Explorer can't paste an image. So you open Paint, paste, click *Save as*, find the folder again, type a name, pick PNG, and save. That's six steps for something that should take one.
+
+**Paste Screenshot gives File Explorer the missing step.** Right-click inside any folder and choose **Paste screenshot here**. Your screenshot is saved in that folder as a PNG with a clear, timestamped name.
+
+It sits in the **main Windows 11 right-click menu**, next to *Open in Terminal*, not hidden under *Show more options*. It's a single, readable C# file (about 360 lines), with no background service and no tray icon. It needs no runtime to download and doesn't phone home.
+
+<p align="center">
+  <img src="docs/images/context-menu.png" alt="Paste screenshot here in the Windows 11 File Explorer right-click menu, with a freshly pasted screenshot in the folder" width="460">
+</p>
+
+## Features
+
+- 📋 **One click from clipboard to file.** It saves whatever image is on the clipboard as a lossless PNG.
+- 🪟 **Native Windows 11 menu.** It appears in the modern right-click menu, the same way built-in commands do.
+- 📁 **Works where you right-click.** Right-click the empty space inside a folder, or right-click a folder's icon to drop the screenshot into it.
+- 🕒 **Sensible file names.** Files are named like `Screenshot 2026-12-22 105102.png`, and it never overwrites a file (a second one becomes `... (2).png`).
+- 🖼️ **Works with any image source.** It handles Snipping Tool, Print Screen, images copied from a browser, and image files copied with Ctrl + C. It keeps transparency when the source has it.
+- 🪶 **Tiny and quiet.** The whole install is about 45 KB. It starts only when you open the menu and exits after 5 idle minutes.
+- 🔍 **Built on your PC, from source.** The installer compiles the app from the code in this repo with the C# compiler that already ships with Windows. Nothing pre-built is downloaded.
+
+## Install (2 minutes)
+
+> **Requires:** Windows 11 and an account that can approve administrator prompts.
+
+**Step 1: Download.** Click the green **Code** button at the top of this page, then **Download ZIP**. Or clone it:
+
+```powershell
+git clone https://github.com/ravix0x/Paste-Screenshot.git
+```
+
+**Step 2: Extract.** Right-click the downloaded ZIP, choose **Extract All…**, then **Extract**.
+
+**Step 3: Run the installer.** Open the extracted folder and double-click **`Install.cmd`**.
+If Windows asks *"Do you want to run this file?"*, click **Run**.
+
+**Step 4: Approve.** Windows asks *"Do you want to allow this app to make changes to your device?"* Click **Yes**. ([Why admin rights?](#why-does-the-installer-need-admin-rights))
+
+**Step 5: Done.** A window shows the four install steps and closes by itself. You can delete the downloaded folder afterwards. The app lives in `%LOCALAPPDATA%\Programs\PasteScreenshot`.
+
+## How to use it
+
+1. **Take a screenshot.** Press **Win + Shift + S**, then drag over the area you want. Print Screen, or copying any image, works too.
+2. **Open the folder** where the screenshot should go.
+3. **Right-click the empty space** in the folder, or right-click a folder's icon.
+4. Click **Paste screenshot here**.
+
+The PNG appears in the folder right away. If the clipboard has no image, you get a short reminder to take a screenshot first.
+
+## How it works
+
+Windows 11's new right-click menu only accepts commands from apps that have a **package identity**. Paste Screenshot gets one with a tiny *identity-only* package (a "sparse package") that points at the app installed in your user folder:
+
+```mermaid
+flowchart LR
+    A["You right-click<br/>in a folder"] --> B["File Explorer<br/>(Windows 11 menu)"]
+    B -- "asks for the command<br/>(IExplorerCommand via COM)" --> C["PasteScreenshot.exe<br/>-Embedding"]
+    C -- "title + icon" --> B
+    B -- "you click it:<br/>Invoke(folder)" --> C
+    C --> D["Reads the clipboard image"]
+    D --> E["Saves Screenshot &lt;date time&gt;.png<br/>into that folder"]
+```
+
+| Piece | What it does |
+| --- | --- |
+| [`src/PasteScreenshot.cs`](src/PasteScreenshot.cs) | The whole app: a small out-of-process COM server that implements `IExplorerCommand`, plus the clipboard-to-PNG saver. |
+| [`src/AppxManifest.xml`](src/AppxManifest.xml) | Declares the package identity, the COM server and the `windows.fileExplorerContextMenus` entries for folders and folder backgrounds. |
+| [`build.ps1`](build.ps1) | Draws the icon, compiles the app with the built-in .NET Framework `csc.exe`, and assembles the identity package. No Windows SDK is needed. |
+| [`install.ps1`](install.ps1) / [`uninstall.ps1`](uninstall.ps1) | Copy the app into place and register or remove the package. `Install.cmd` and `Uninstall.cmd` are double-click wrappers. |
+
+## Uninstall
+
+Double-click **`Uninstall.cmd`** in the downloaded folder and click **Yes** on the prompt. Or run this:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\PasteScreenshot\uninstall.ps1"
+```
+
+This removes the menu entry, the package and the app folder.
+
+## FAQ
+
+### Why does the installer need admin rights?
+Paste Screenshot isn't signed with a paid code-signing certificate. Windows 11 lets you install an *unsigned* app package, but only with administrator approval when the package includes a program. In exchange, you can read every line that runs, and the installer compiles it on your machine. It asks for admin rights once, and only to register the package.
+
+### "Paste screenshot here" doesn't show up
+- Restart File Explorer: press **Ctrl + Shift + Esc**, find **Windows Explorer**, and click **Restart**. Or sign out and back in. The installer does this automatically when you reinstall.
+- Make sure you're on **Windows 11**. Windows 10 doesn't have the new menu.
+- Check that the package is registered: `Get-AppxPackage PasteScreenshot`.
+
+### Nothing happens when I click it
+Make sure an image is on the clipboard. Look at `%LOCALAPPDATA%\Programs\PasteScreenshot\log.txt`, which records each save and any error.
+
+### Can I choose the file name or format?
+Not yet. Files are always saved as PNG with a timestamped name, which avoids a dialog and keeps things in order. Ideas and PRs are welcome.
+
+### Does it send anything anywhere?
+No. It has no network code at all. It reads the clipboard only when you click the menu item, and writes one file to the folder you chose.
+
+## Build from source
+
+The installer builds everything for you. To build without installing:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+The output goes to `dist\`: `PasteScreenshot.exe`, the identity package `PasteScreenshot.msix`, and the logo assets.
+
+## Contributing
+
+Issues and pull requests are welcome, especially for these:
+
+- A setting for the file name pattern or format (JPG/WebP)
+- Showing the item only when an image is on the clipboard
+- Translations of the menu text
+
+---
+
+<p align="center">
+  If Paste Screenshot saved you a few clicks, please consider giving it a ⭐. It helps other people find it.
+</p>
+
+<p align="center">
+  <a href="LICENSE">MIT License</a> · Made for everyone who has ever pressed Ctrl + V in File Explorer and waited.
+</p>
