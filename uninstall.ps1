@@ -15,6 +15,7 @@ if (-not (Test-Admin)) {
 
 Get-Process -Name PasteScreenshot -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-AppxPackage -AllUsers -Name PasteScreenshot | Remove-AppxPackage -AllUsers
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'PasteScreenshot' -ErrorAction SilentlyContinue
 foreach ($k in 'Directory\Background\shell', 'Directory\shell', 'Drive\shell') {
     Remove-Item "HKCU:\Software\Classes\$k\PasteScreenshot" -Recurse -ErrorAction SilentlyContinue
 }

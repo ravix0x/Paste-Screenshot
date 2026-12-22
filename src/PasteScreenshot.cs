@@ -1,6 +1,7 @@
 // PasteScreenshot - "Paste screenshot here" in the Windows 11 File Explorer right-click menu.
 //
 //   PasteScreenshot.exe -Embedding     -> started by Windows (COM) when the right-click menu opens
+//   PasteScreenshot.exe --hotkey       -> started at sign-in: makes Ctrl+V in File Explorer save the clipboard image
 //   PasteScreenshot.exe "<folder>"     -> saves the clipboard image into <folder> as a PNG
 //
 // The menu entry itself is registered by install.ps1 (a small app package that points at this exe).
@@ -10,6 +11,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 
 static class Program
@@ -29,6 +31,9 @@ static class Program
             if (args.Length > 0 && (args[0].Equals("-Embedding", StringComparison.OrdinalIgnoreCase) ||
                                     args[0].Equals("/Embedding", StringComparison.OrdinalIgnoreCase)))
                 return RunComServer();
+
+            if (args.Length > 0 && args[0].Equals("--hotkey", StringComparison.OrdinalIgnoreCase))
+                return Hotkey.Run();
 
             if (args.Length > 0) return Saver.SaveTo(args[0]) ? 0 : 1;
 
@@ -50,8 +55,7 @@ static class Program
     static int RunComServer()
     {
         Log.Write("COM server starting");
-        ui = new Control();
-        IntPtr unused = ui.Handle; // force handle creation so BeginInvoke works
+        InitUi();
 
         Guid clsid = new Guid(Clsid);
         int hr = Native.CoRegisterClassObject(ref clsid, new CommandFactory(),
@@ -65,6 +69,12 @@ static class Program
 
         Application.Run();
         return 0;
+    }
+
+    public static void InitUi()
+    {
+        ui = new Control();
+        IntPtr unused = ui.Handle; // force handle creation so BeginInvoke works
     }
 
     public static void KeepAlive()
@@ -142,6 +152,140 @@ public class CommandFactory : IClassFactory
         finally { Marshal.Release(unk); }
     }
     public int LockServer(bool fLock) { return 0; }
+}
+
+// ---------- Ctrl+V in File Explorer ----------
+//
+// A low-level keyboard hook that steps in only when ALL of these are true:
+//   * Ctrl+V is pressed with no other modifier,
+//   * a File Explorer window (or the desktop) is in front and its file list has focus
+//     (not the address bar, search box, or a file name being renamed),
+//   * the clipboard holds an image and no files.
+// In every other case the key press passes through untouched, so normal copy/paste is unaffected.
+
+static class Hotkey
+{
+    const int WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x0100;
+    const int VK_V = 0x56, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
+    const uint CF_BITMAP = 2, CF_DIB = 8, CF_HDROP = 15, CF_DIBV5 = 17;
+
+    delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+    static readonly LowLevelKeyboardProc proc = HookCallback; // kept in a field so it is never garbage-collected
+    static IntPtr hook;
+    static uint cfPng, cfFileGroup, cfFileGroupW, cfShellIdList;
+
+    public static int Run()
+    {
+        bool first;
+        using (var mutex = new Mutex(true, @"Local\PasteScreenshot.Hotkey", out first))
+        {
+            if (!first) return 0; // already running
+
+            Program.InitUi();
+            cfPng = RegisterClipboardFormat("PNG");
+            cfFileGroup = RegisterClipboardFormat("FileGroupDescriptor");
+            cfFileGroupW = RegisterClipboardFormat("FileGroupDescriptorW");
+            cfShellIdList = RegisterClipboardFormat("Shell IDList Array");
+
+            hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
+            if (hook == IntPtr.Zero) { Log.Write("Keyboard hook failed: " + Marshal.GetLastWin32Error()); return 1; }
+            Log.Write("Ctrl+V shortcut active");
+
+            Application.Run();
+            UnhookWindowsHookEx(hook);
+        }
+        return 0;
+    }
+
+    static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        try
+        {
+            if (nCode >= 0 && wParam == (IntPtr)WM_KEYDOWN && Marshal.ReadInt32(lParam) == VK_V &&
+                Down(VK_CONTROL) && !Down(VK_SHIFT) && !Down(VK_MENU) && !Down(VK_LWIN) && !Down(VK_RWIN))
+            {
+                IntPtr fg = GetForegroundWindow();
+                string cls = ClassName(fg);
+                bool explorer = cls == "CabinetWClass" || cls == "ExploreWClass";
+                bool desktop = cls == "Progman" || cls == "WorkerW";
+
+                if ((explorer || desktop) && FileListHasFocus(fg, desktop) && ClipboardHasImageOnly())
+                {
+                    Program.Later(delegate { PasteInto(fg, desktop); });
+                    return (IntPtr)1; // swallow: Explorer would do nothing with an image anyway
+                }
+            }
+        }
+        catch (Exception ex) { Log.Write("Hook: " + ex.Message); }
+        return CallNextHookEx(hook, nCode, wParam, lParam);
+    }
+
+    static void PasteInto(IntPtr window, bool desktop)
+    {
+        string folder = desktop
+            ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
+            : Shell.FolderOfExplorerWindow(window);
+        Log.Write("Ctrl+V into " + (folder ?? "(unknown)"));
+        if (folder == null) { Saver.ShowMessage("Couldn't tell which folder is open.", MessageBoxIcon.Warning); return; }
+        Saver.SaveTo(folder);
+    }
+
+    static bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+    static bool FileListHasFocus(IntPtr fg, bool desktop)
+    {
+        string focus = FocusClass(fg);
+        return desktop ? focus == "SysListView32" : focus == "DirectUIHWND";
+    }
+
+    static string FocusClass(IntPtr fg)
+    {
+        var info = new GUITHREADINFO { cbSize = Marshal.SizeOf(typeof(GUITHREADINFO)) };
+        uint pid;
+        if (!GetGUIThreadInfo(GetWindowThreadProcessId(fg, out pid), ref info)) return "(GetGUIThreadInfo failed " + Marshal.GetLastWin32Error() + ")";
+        return ClassName(info.hwndFocus);
+    }
+
+    static bool ClipboardHasImageOnly()
+    {
+        bool image = IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_DIB) ||
+                     IsClipboardFormatAvailable(CF_DIBV5) || IsClipboardFormatAvailable(cfPng);
+        bool files = IsClipboardFormatAvailable(CF_HDROP) || IsClipboardFormatAvailable(cfFileGroup) ||
+                     IsClipboardFormatAvailable(cfFileGroupW) || IsClipboardFormatAvailable(cfShellIdList);
+        return image && !files;
+    }
+
+    static string ClassName(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return "";
+        var sb = new System.Text.StringBuilder(256);
+        GetClassName(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct GUITHREADINFO
+    {
+        public int cbSize, flags;
+        public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+        public RECT rcCaret;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc fn, IntPtr hMod, uint threadId);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
+    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
 }
 
 // ---------- Saving the clipboard image ----------

@@ -1,12 +1,15 @@
 # Paste Screenshot installer
 # Builds the app from source, copies it to %LOCALAPPDATA%\Programs\PasteScreenshot and registers
-# the "Paste screenshot here" entry in the Windows 11 File Explorer right-click menu.
+# the "Paste screenshot here" entry in the Windows 11 File Explorer right-click menu, plus the
+# Ctrl+V shortcut helper that starts at sign-in.
 #
 # Windows only accepts an uncertified app package that contains a program when it is added with
 # administrator rights, so this script asks for them once (a standard Windows "Yes/No" prompt).
 
+param([switch]$Elevated)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+$exeName = 'PasteScreenshot.exe'
 
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -16,7 +19,11 @@ function Test-Admin {
 if (-not (Test-Admin)) {
     Write-Host 'Asking Windows for administrator rights (click Yes)...' -ForegroundColor Cyan
     $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Elevated')
+    if ($p.ExitCode -eq 0) {
+        # Start the Ctrl+V helper from this normal (non-admin) session.
+        Start-Process (Join-Path $env:LOCALAPPDATA "Programs\PasteScreenshot\$exeName") -ArgumentList '--hotkey'
+    }
     exit $p.ExitCode
 }
 
@@ -51,8 +58,10 @@ Write-Host "[3/4] Copying to $dest..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item "$src\*" $dest -Recurse -Force
 
-Write-Host '[4/4] Adding "Paste screenshot here" to the right-click menu...' -ForegroundColor Cyan
+Write-Host '[4/4] Adding "Paste screenshot here" and the Ctrl+V shortcut...' -ForegroundColor Cyan
 Add-AppxPackage -Path "$dest\PasteScreenshot.msix" -ExternalLocation $dest -AllowUnsigned
+# Start the Ctrl+V helper at sign-in (it shows up in Settings > Apps > Startup, where it can be turned off).
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'PasteScreenshot' -Value "`"$dest\$exeName`" --hotkey"
 
 # After a reinstall File Explorer keeps the old menu registration until it restarts.
 if ($wasInstalled) {
@@ -64,6 +73,10 @@ if ($wasInstalled) {
     }
 }
 
-Write-Host "`nDone! Take a screenshot (Win+Shift+S), right-click inside any folder and choose 'Paste screenshot here'." -ForegroundColor Green
+Write-Host "`nDone! Take a screenshot (Win+Shift+S), open any folder and press Ctrl+V," -ForegroundColor Green
+Write-Host "or right-click inside it and choose 'Paste screenshot here'." -ForegroundColor Green
+if (-not $Elevated) {
+    Write-Host 'The Ctrl+V shortcut starts the next time you sign in.' -ForegroundColor Yellow
+}
 Stop-Transcript | Out-Null
 Start-Sleep 4
